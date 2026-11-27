@@ -195,7 +195,7 @@ setTimeout(function(){ if(!window.boardStarted) location.reload(); }, 600000);
 <script>
 /* ===== 設定 ===== */
 const CONFIG = {
-  version: '1.21',
+  version: '1.22',
   radar: true,                    // 「現在」の雨を気象庁レーダー（高解像度降水ナウキャスト）の観測で表示
   rainForecast: true,             // 降水の行を気象庁「今後の雨」（降水短時間予報・1km四方）で表示
   tileZoom: 10,                   // 気象庁の地図タイルの拡大段階（10＝約120m/画素）
@@ -246,7 +246,7 @@ const CONFIG = {
   campaigns: [                     // 期間中だけ見出しに出す行事。from/to は月-日（年またぎ可）、weekOf は「その日を含む日〜土」、nthSunday は「第n日曜からの1週間」
     {from:'07-01', to:'07-07', label:'全国安全週間 7/1〜7'},                       // 厚生労働省
     {from:'10-01', to:'10-07', label:'全国労働衛生週間 10/1〜7'},                   // 厚生労働省
-    {from:'12-15', to:'01-15', label:'年末年始無災害運動 12/15〜1/15'},            // 中央労働災害防止協会
+    {from:'12-01', to:'01-15', label:'年末年始無災害運動 12/1〜1/15'},             // 中央労働災害防止協会（主唱）・厚生労働省（後援）
     {from:'07-01', to:'07-31', label:'STOP!熱中症 クールワーク重点期間 7月'},        // 厚生労働省（キャンペーンは5〜9月、重点取組期間が7月）
     {spring:true, label:'春の全国交通安全運動'},                                   // 内閣府：4/6〜15（統一地方選挙の年は5/11〜20）
     {from:'09-21', to:'09-30', label:'秋の全国交通安全運動 9/21〜30'},              // 内閣府
@@ -755,16 +755,30 @@ function renderDiag(){
 /* 見出し：長文なら文字を少し小さくし、それでも収まらなければ「所により…」以降や末尾の語を省いて、読める形で収める */
 function fitHeader(){
   const sub = $('sub'), h1 = sub.parentElement, fits = () => h1.scrollWidth <= h1.clientWidth + 1;
-  if(jmaText) sub.textContent = jmaText;
-  sub.style.fontSize = '';
-  for(let fs = 3.0; !fits() && fs > 2.4; fs -= 0.1) sub.style.fontSize = fs.toFixed(1) + 'vh';
-  if(!fits() && jmaText && jmaText.includes('：')){
-    const head = jmaText.slice(0, jmaText.indexOf('：')); let words = jmaText.slice(jmaText.indexOf('：') + 1).split(' ');
-    const k = words.indexOf('所により'); if(k > 1) words = words.slice(0, k);
-    sub.textContent = `${head}：${words.join(' ')}`;
-    while(!fits() && words.length > 3){ words = words.slice(0, -1); sub.textContent = `${head}：${words.join(' ')}`; }
+  const chips = [...$('camp').children];
+  chips.forEach(c => { c.textContent = c.dataset.full || c.textContent; c.style.display = ''; });
+  const fitSub = () => {
+    if(jmaText) sub.textContent = jmaText;
+    sub.style.fontSize = '';
+    for(let fs = 3.0; !fits() && fs > 2.4; fs -= 0.1) sub.style.fontSize = fs.toFixed(1) + 'vh';
+    if(!fits() && jmaText && jmaText.includes('：')){
+      const head = jmaText.slice(0, jmaText.indexOf('：')); let words = jmaText.slice(jmaText.indexOf('：') + 1).split(' ');
+      const k = words.indexOf('所により'); if(k > 1) words = words.slice(0, k);
+      sub.textContent = `${head}：${words.join(' ')}`;
+      while(!fits() && words.length > 3){ words = words.slice(0, -1); sub.textContent = `${head}：${words.join(' ')}`; }
+    }
+    for(let fs = parseFloat(sub.style.fontSize || '2.4'); !fits() && fs > 2.2; fs -= 0.1) sub.style.fontSize = fs.toFixed(1) + 'vh';
+  };
+  fitSub();
+  // 警報・注意報が多くて収まらないときは、行事のチップを譲らせる：日付を省く → 後ろのチップから外す（優先順は 警報・注意報 → 気象庁の概況 → 行事）
+  // 概況が取れていないとき（見出しが「屋外の暑さと天気」のまま）は、行事のチップが途中で切れる場合だけ譲らせる
+  const clipped = () => chips.some(c => c.style.display !== 'none' && c.getBoundingClientRect().right > h1.getBoundingClientRect().right + 1);
+  const crowded = () => jmaText ? !fits() : clipped();
+  if(chips.length && crowded()){
+    chips.forEach(c => { c.textContent = (c.dataset.full || c.textContent).replace(/\s+[0-9\/〜月]+$/, ''); });
+    fitSub();
+    for(let i = chips.length - 1; i >= 0 && crowded(); i--){ chips[i].style.display = 'none'; fitSub(); }
   }
-  for(let fs = parseFloat(sub.style.fontSize || '2.4'); !fits() && fs > 2.2; fs -= 0.1) sub.style.fontSize = fs.toFixed(1) + 'vh';
 }
 
 /* ===== 気象庁のレーダー（実況）と「今後の雨」（1時間ごとの降水予報・1km四方）を地点の画素から読む ===== */
@@ -914,7 +928,7 @@ function renderCampaign(now){
     if(c.nthSunday){ const f = new Date(y, c.nthSunday[0] - 1, 1); start = new Date(f.getTime() + ((7 - f.getDay()) % 7 + 7 * (c.nthSunday[1] - 1)) * day); }
     if(start){ const end = new Date(start.getTime() + 6 * day); if(d0 >= start && d0 <= end) on.push(`${c.label} ${fmt(start)}〜${fmt(end)}`); }
   }
-  $('camp').innerHTML = on.slice(0, 2).map(l => `<span class="wchip camp">${l}</span>`).join('');
+  $('camp').innerHTML = on.slice(0, 2).map(l => `<span class="wchip camp" data-full="${l}">${l}</span>`).join('');
 }
 /* ===== 明日・明後日のひとこと予報：天気は気象庁の府県予報、気温は予報モデルの合議 ===== */
 let jmaDays = [];
