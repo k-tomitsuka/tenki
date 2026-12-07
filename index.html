@@ -116,6 +116,11 @@
   tr.r-pop th{font-size:2.6vh}
   tr.r-pop td{height:3.6vh;font-size:3vh;color:var(--mute);border-left:1px solid var(--line)}
   tr.r-pop td.hi{color:#9fd0ff;font-weight:700}
+  tr.r-pop td .pb{font-size:2.3vh;font-weight:400;color:var(--mute);margin-right:.35vw}   /* 区分の時間帯（例：18〜24時） */
+  tr.r-pop td.eL{text-align:left;overflow:visible;padding-left:.6vw}        /* 表の左端で1列だけ見える区分：右隣へはみ出して書く */
+  tr.r-pop td.eR{direction:rtl;overflow:visible;border-left:0}              /* 表の右端で1列だけ見える区分：左隣へはみ出して書く */
+  tr.r-pop td.eR .pw{direction:ltr;unicode-bidi:isolate;display:inline-block}
+  tr.r-pop td.nb{border-left:0}
   tr.r-wd td{height:4.8vh;font-size:4vh;font-weight:700}
   tr.r-wd svg{width:3.6vh;height:3.6vh;vertical-align:middle;margin-right:.3vw}
   tr.r-wb td{font-size:4.6vh;font-weight:700;height:5.2vh}
@@ -195,7 +200,7 @@ setTimeout(function(){ if(!window.boardStarted) location.reload(); }, 600000);
 <script>
 /* ===== 設定 ===== */
 const CONFIG = {
-  version: '1.22',
+  version: '1.23',
   radar: true,                    // 「現在」の雨を気象庁レーダー（高解像度降水ナウキャスト）の観測で表示
   rainForecast: true,             // 降水の行を気象庁「今後の雨」（降水短時間予報・1km四方）で表示
   tileZoom: 10,                   // 気象庁の地図タイルの拡大段階（10＝約120m/画素）
@@ -665,6 +670,7 @@ async function fetchJmaWx(){
   }catch(e){ /* 取得できないときは前回の予報を使い続ける */ }
 }
 function popFor(row){ const t = row.t.getTime(); const hit = jmaPop.find(x => t >= x.t0 && t < x.t1); return hit ? hit.pop : null; }
+function popBlock(row){ const t = row.t.getTime(); return jmaPop.find(x => t >= x.t0 && t < x.t1) || null; }
 function popKey(row){ const t = row.t.getTime(); const hit = jmaPop.find(x => t >= x.t0 && t < x.t1); return hit ? hit.t0 : 'b' + Math.floor(row.t.getHours()/6) + '-' + row.t.getDate(); }
 function catFor(row){                  // 公式予報があればそれを、無ければモデル合議
   const t = row.t.getTime();
@@ -1049,10 +1055,21 @@ function renderTable(rows, i0, now){
       return `<td class="${cl}">${x.text}${obs}</td>`;
     }).join('')}</tr>`;
   }
-  // 降水確率：気象庁の6時間区分ごとに1セル（結合表示）
+  // 降水確率：気象庁の6時間区分ごとに1セル（結合表示）。区分の時間帯を添える（表の両端では区分の一部しか見えず、表の外や過ぎた時間の分を含む値だと分からないため）
   const groups = [];
-  cols.forEach((r,i)=>{ const key = popKey(r); const g = groups[groups.length-1]; if(g && g.key===key) g.n++; else groups.push({key, n:1, pop: popFor(r)}); });
-  html += `<tr class="r-pop"><th>降水確率</th>${groups.map(g=>`<td colspan="${g.n}" class="${g.pop!==null&&g.pop>=50?'hi':''}">${g.pop!==null?g.pop+'%':'—'}</td>`).join('')}</tr>`;
+  cols.forEach((r,i)=>{ const key = popKey(r); const g = groups[groups.length-1]; if(g && g.key===key) g.n++; else groups.push({key, n:1, pop: popFor(r), blk: popBlock(r)}); });
+  const WET = ['rain', 'drizzle', 'chance', 'snow', 'thunder'];
+  const wetIn = b => rows.some((r, j) => { const t = r.t.getTime(); return j >= i0 && t >= b.t0 && t < b.t1 && WET.includes(catWithRain(r, j === i0)); });   // その区分のこれからの時間（表の外も含む）に、雨・雪の見込みがあるか
+  html += `<tr class="r-pop"><th>降水確率</th>${groups.map((g, gi) => {
+    if(g.pop === null) return `<td colspan="${g.n}" class="${gi > 0 && groups[gi-1].edge ? 'nb' : ''}">—</td>`;
+    const b = g.blk, lab = b ? `${new Date(b.t0).getHours()}〜${new Date(b.t1).getHours() || 24}時` : '';
+    const first = gi === 0, last = gi === groups.length - 1, one = g.n === 1 && groups.length > 1;
+    const edge = one && lab ? (first && groups[1].n >= 3 ? 'eL' : last && groups[gi-1].n >= 3 ? 'eR' : '') : '';   // 1列しか見えない端の区分は、時間帯ごと隣（3列以上あるとき）へはみ出して書く
+    g.edge = edge === 'eL';                                                 // 右隣へはみ出すとき、隣の区切り線は引かない
+    const body = (lab && (g.n > 1 || edge) ? `<span class="pb">${lab}</span>` : '') + g.pop + '%';
+    const cl = [(g.pop >= 50 && (!b || wetIn(b))) ? 'hi' : '', edge, gi > 0 && groups[gi-1].edge ? 'nb' : ''].filter(Boolean).join(' ');   // 青の太字は、50%以上で、時間ごとの予報でもその区分に雨の見込みがあるときだけ
+    return `<td colspan="${g.n}" class="${cl}">${edge === 'eR' ? `<span class="pw">${body}</span>` : body}</td>`;
+  }).join('')}</tr>`;
   html += `<tr class="r-wd"><th>風速</th>${cols.map((r,i)=>`<td ${tc(i, Math.round(r.ws*10)/10>=A.windWarn?'warn':'')}>${r.ws<0.3?'<span style="font-size:2.8vh;font-weight:400;color:var(--mute)">静穏</span>':ARROW.replace('DEG',(r.wd+180)%360)+r.ws.toFixed(1)}</td>`).join('')}</tr>`;
   if(heatOn) html += `<tr class="r-wb"><th>WBGT</th>${cols.map((r,i)=>{const l=levelShown(r.wbgt);return `<td class="c" style="background:${l.bg};color:${l.fg}">${Math.round(r.wbgt)}</td>`;}).join('')}</tr>`;
   else if(CONFIG.tintColdRow) html += `<tr class="r-wb"><th>体感</th>${cols.map((r,i)=>{const v=r.app ?? r.temp, cb=coldOf(v);return `<td class="c" style="background:${cb ? cb.bg : CONFIG.winterBlock.bg};color:${cb ? inkOn(cb.bg) : '#ffffff'}">${Math.round(v)}<small style="font-size:.5em">℃</small></td>`;}).join('')}</tr>`;
